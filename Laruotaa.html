@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ruota delle Frasi</title>
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#111827; --muted:#94a3b8;
+      --tile:#1f2937; --tile-border:#334155; --tile-revealed:#2563eb; --tile-revealed-border:#3b82f6;
+      --accent:#3b82f6; --accent-2:#22c55e;
+    }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background:var(--bg); color:#e5e7eb; margin:0; }
+    header, footer { background:#1e293b; padding:12px; text-align:center; }
+    .wrap { max-width:980px; margin:0 auto; padding:16px; }
+    .card { background:var(--panel); padding:16px; margin:12px 0; border-radius:12px; }
+    .hidden { display:none; }
+
+    /* Board */
+    .board {
+      display:flex; flex-wrap:wrap; gap:8px; padding:12px; justify-content:center;
+    }
+    .tile {
+      width:42px; height:56px; display:flex; align-items:center; justify-content:center;
+      background:var(--tile); border:2px solid var(--tile-border); border-radius:8px; font-weight:700; font-size:22px;
+      box-shadow: inset 0 2px 0 rgba(255,255,255,0.05);
+    }
+    .tile.revealed { background:var(--tile-revealed); border-color:var(--tile-revealed-border); color:white; }
+    .tile.punct { opacity:0.9; }
+    .tile.space { width:16px; height:56px; background:transparent; border:none; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    .chip { background:#0b1630; border:1px solid #334155; padding:6px 10px; border-radius:999px; margin:4px; display:inline-flex; gap:6px; align-items:center; }
+    input, button { padding:10px; border-radius:10px; border:1px solid #334155; background:#0f1b33; color:#e5e7eb; }
+    button { background:var(--accent); border:none; cursor:pointer; font-weight:600; }
+    button:hover { background:#2563eb; }
+    .btn-secondary { background:#182749; }
+    .muted { color:var(--muted); }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background:#0d1430; border:1px solid #2a3b69; border-radius:6px; padding:4px 8px; }
+  </style>
+</head>
+<body>
+<header><h1>🎯 Ruota delle Frasi</h1></header>
+<div class="wrap">
+
+  <!-- Lobby -->
+  <section id="lobby" class="card">
+    <h2>Lobby</h2>
+    <div class="row">
+      <input id="playerName" placeholder="Nome giocatore" />
+      <button id="addPlayer">Aggiungi</button>
+      <button id="startGame">Inizia partita</button>
+    </div>
+    <div id="playersList" class="row"></div>
+    <p class="muted">Suggerimento: puoi iniziare anche da solo per provare il tabellone.</p>
+  </section>
+
+  <!-- Gioco -->
+  <section id="game" class="card hidden">
+    <div class="row" style="justify-content:space-between">
+      <div><h2>Categoria: <span id="categoryName"></span></h2></div>
+      <div><h2>Round: <span id="roundInfo"></span></h2></div>
+    </div>
+
+    <div id="board" class="board"></div>
+
+    <div class="row">
+      <div class="chip">Turno: <strong id="turnPlayer"></strong></div>
+      <div class="chip">Lettere usate: <span id="usedLetters" class="kbd"></span></div>
+    </div>
+
+    <div class="row">
+      <input id="guessLetter" maxlength="1" placeholder="Lettera" />
+      <button id="btnLetter">Proponi lettera</button>
+      <input id="guessSolution" placeholder="Soluzione completa" style="flex:1; min-width:280px;" />
+      <button id="btnSolve" class="btn-secondary">Proponi soluzione</button>
+      <button id="btnPass" class="btn-secondary">Passo</button>
+    </div>
+
+    <h3>Punteggi</h3>
+    <div id="scores" class="row"></div>
+
+    <h3>Ruota (manuale)</h3>
+    <div class="row">
+      <input id="wheelResult" placeholder="Es. +100, -50, perdi turno" />
+      <button id="applyWheel">Applica risultato</button>
+    </div>
+  </section>
+
+  <!-- Risultati -->
+  <section id="results" class="card hidden">
+    <h2>Classifica finale 🏆</h2>
+    <div id="finalScores"></div>
+    <button onclick="location.reload()">Nuova partita</button>
+  </section>
+
+</div>
+<footer><small>Demo — Ruota delle Frasi</small></footer>
+
+<script src="dataset.js"></script>
+<script>
+const el = id => document.getElementById(id);
+let players = [];
+let state = {
+  round: 0,
+  currentCategory: null,
+  currentPhrase: "",
+  masked: [],
+  turnIndex: 0,
+  usedLetters: new Set()
+};
+
+// Utility: normalizza accentate per confronto
+const normalize = s => s
+  .normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, ""); // rimuove diacritici
+
+// Lobby
+el("addPlayer").onclick = () => {
+  const name = el("playerName").value.trim();
+  if (!name) return;
+  players.push({ name, score: 0 });
+  el("playerName").value = "";
+  renderPlayers();
+};
+function renderPlayers() {
+  el("playersList").innerHTML = players.map(p => `<span class="chip">${p.name}</span>`).join("");
+}
+
+el("startGame").onclick = () => {
+  if (players.length < 1) { alert("Aggiungi almeno un giocatore"); return; }
+  el("lobby").classList.add("hidden");
+  el("game").classList.remove("hidden");
+  nextRound();
+};
+
+// Round
+function chooseCategory() {
+  const cat = DATA.categories[Math.floor(Math.random() * DATA.categories.length)];
+  const phrase = cat.phrases[Math.floor(Math.random() * cat.phrases.length)];
+  state.currentCategory = cat.name;
+  state.currentPhrase = phrase;
+  state.usedLetters.clear();
+
+  // Prepara maschera: lettere nascoste, punteggiatura visibile, spazi come separatori
+  state.masked = Array.from(state.currentPhrase).map(ch => {
+    if (/\s/.test(ch)) return { type: "space", value: " " };
+    if (/[A-Za-zÀ-ÖØ-öø-ÿ]/.test(ch)) return { type: "letter", value: ch, revealed: false };
+    return { type: "punct", value: ch, revealed: true }; // mostra subito punteggiatura e numeri
+  });
+}
+function renderBoard() {
+  el("categoryName").textContent = state.currentCategory;
+  el("roundInfo").textContent = state.round + 1;
+  el("turnPlayer").textContent = players[state.turnIndex].name;
+  el("scores").innerHTML = players.map(p => `<span class="chip">${p.name}: ${p.score}</span>`).join("");
+  el("usedLetters").textContent = Array.from(state.usedLetters).join(" ");
+
+  el("board").innerHTML = state.masked.map(cell => {
+    if (cell.type === "space") return `<div class="tile space"></div>`;
+    if (cell.type === "punct") return `<div class="tile punct revealed">${cell.value}</div>`;
+    // letter
+    return `<div class="tile ${cell.revealed ? "revealed" : ""}">${cell.revealed ? cell.value.toUpperCase() : ""}</div>`;
+  }).join("");
+}
+
+function nextRound() {
+  state.round++;
+  state.turnIndex = 0; // opzionale: riparte dal primo
+  chooseCategory();
+  renderBoard();
+}
+
+function passTurn() {
+  state.turnIndex = (state.turnIndex + 1) % players.length;
+  renderBoard();
+}
+
+// Giocate
+el("btnLetter").onclick = () => {
+  let letter = el("guessLetter").value.trim();
+  el("guessLetter").value = "";
+  if (!letter) return;
+  letter = letter.toUpperCase();
+
+  // blocca doppioni
+  if (state.usedLetters.has(letter)) return;
+  state.usedLetters.add(letter);
+
+  const nLetter = normalize(letter);
+  let found = false;
+
+  state.masked.forEach(cell => {
+    if (cell.type === "letter" && !cell.revealed) {
+      if (normalize(cell.value).toUpperCase() === nLetter) {
+        cell.revealed = true;
+        found = true;
+      }
+    }
+  });
+
+  if (!found) passTurn();
+  renderBoard();
+
+  // Round finito?
+  if (state.masked.every(c => c.type !== "letter" || c.revealed)) {
+    endRound(players[state.turnIndex]);
+  }
+};
+
+el("btnSolve").onclick = () => {
+  const sol = el("guessSolution").value.trim();
+  el("guessSolution").value = "";
+  if (!sol) return;
+  // Confronto con normalizzazione (accenti)
+  const ok = normalize(sol).toUpperCase() === normalize(state.currentPhrase).toUpperCase();
+  if (ok) {
+    // rivela tutto
+    state.masked.forEach(c => { if (c.type === "letter") c.revealed = true; });
+    renderBoard();
+    endRound(players[state.turnIndex]);
+  } else {
+    passTurn();
+  }
+};
+
+el("btnPass").onclick = () => passTurn();
+
+// Ruota manuale
+el("applyWheel").onclick = () => {
+  const res = el("wheelResult").value.trim();
+  el("wheelResult").value = "";
+  const player = players[state.turnIndex];
+  if (!res) return;
+
+  const lower = res.toLowerCase();
+  if (lower.includes("perdi")) {
+    passTurn();
+  } else if (/^[+-]\d+$/g.test(res)) {
+    player.score += parseInt(res, 10);
+    renderBoard();
+  } else {
+    alert("Formato ruota non riconosciuto. Usa +100, -50 o 'perdi turno'.");
+  }
+};
+
+// Fine partita
+function endRound(winner) {
+  winner.score += 200; // bonus round
+  if (state.round >= 10) {
+    endGame();
+  } else {
+    nextRound();
+  }
+}
+
+function endGame() {
+  el("game").classList.add("hidden");
+  el("results").classList.remove("hidden");
+  el("finalScores").innerHTML = players
+    .slice()
+    .sort((a, b) => b.score - a.score)
+    .map((p, i) => `<div class="chip">#${i+1} ${p.name}: ${p.score}</div>`)
+    .join("");
+}
+</script>
+</body>
+</html>
